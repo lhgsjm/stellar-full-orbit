@@ -1,0 +1,15 @@
+[package]
+name = "agent-quota-vault"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pre-funded, cap-enforced, revocable micropayment allowances for autonomous AI agents on Stellar Soroban."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "29.0.1"
+
+[dev-dependencies]
+soroban-sdk = { version = "29.0.1", features = ["testutils"] }
