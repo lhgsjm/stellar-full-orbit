@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentMeter — Stellar Soroban AI-Agent Quota Vault</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo-dot"></span>
+        <div>
+          <h1>AgentMeter</h1>
+          <p class="subtitle">AI-Agent Quota &amp; Micropayment Vault on Stellar Soroban</p>
+        </div>
+      </div>
+      <div class="status-pills">
+        <span class="pill" id="ledgerPill">Ledger: —</span>
+        <span class="pill pill-muted" id="testnetPill">Testnet RPC: Checking…</span>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="card hero-banner">
+        <div>
+          <h2>Safe, bounded spending for autonomous AI agents</h2>
+          <p>
+            Give an agent a pre-funded Soroban escrow budget with a strict per-call cap,
+            ledger expiration, and instant owner pause/reclaim — without handing over your main wallet key.
+          </p>
+        </div>
+        <div class="badge-stack">
+          <span class="tag">soroban-sdk 29.0.1</span>
+          <span class="tag">Zero-Key Local Demo</span>
+          <span class="tag">HTTP 402 Guard</span>
+        </div>
+      </section>
+
+      <div class="grid">
+        <section class="card">
+          <div class="card-header">
+            <h3>Active Agent Policy</h3>
+            <span class="pill" id="policyStatusPill">ACTIVE</span>
+          </div>
+          <div id="policyBody" class="policy-metrics">Loading policy…</div>
+          <div class="progress-wrap">
+            <div class="progress-bar" id="budgetBar"></div>
+          </div>
+          <div class="controls">
+            <button id="btnPause" class="btn btn-warning">Pause Policy</button>
+            <button id="btnTopUp" class="btn btn-secondary">+2.00 Top Up</button>
+            <button id="btnRaiseCap" class="btn btn-secondary">Raise Cap to 1.50</button>
+            <button id="btnAdvanceLedger" class="btn btn-secondary">Advance +1000 Ledgers</button>
+            <button id="btnWithdraw" class="btn btn-danger">Reclaim Unused</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h3>Metered Agent Tool Calls</h3>
+            <span class="tag">Simulated x402 / Micropayment</span>
+          </div>
+          <p class="hint">
+            Each click simulates an agent calling a paid API provider through <code>AgentQuotaVault::spend</code>.
+          </p>
+          <div id="toolsList" class="tools-list"></div>
+          <div id="callOutput" class="call-output hidden"></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-header">
+          <h3>On-Chain Receipt Log (Mirrored)</h3>
+          <span class="tag" id="receiptCountTag">0 receipts</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Memo</th>
+                <th>Provider</th>
+                <th>Amount</th>
+                <th>Remaining</th>
+                <th>Ledger</th>
+              </tr>
+            </thead>
+            <tbody id="receiptsBody">
+              <tr><td colspan="6" class="empty">No receipts yet. Run a metered tool call above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>AgentMeter · Built for Stellar Hacks: Full Orbit (DoraHacks) · MIT License</span>
+      <span>No secret keys are loaded or stored in this demo.</span>
+    </footer>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
