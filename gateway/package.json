@@ -1,0 +1,15 @@
+{
+  "name": "agentmeter-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-dependency local demo gateway and interactive dashboard for AgentMeter (Stellar Soroban AI-Agent Quota Vault).",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
