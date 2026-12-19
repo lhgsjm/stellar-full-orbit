@@ -2,7 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PolicyEngine, UNIT, VaultRuleError } from "./lib/policy-engine.js";
+import { PolicyEngine, UNIT, VaultError, VaultRuleError } from "./lib/policy-engine.js";
 import { getTestnetStatus } from "./lib/stellar-rpc.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -109,6 +109,7 @@ const server = http.createServer(async (req, res) => {
         currentLedger: engine.currentLedger,
         policies: engine.listPolicies(),
         receipts: engine.receipts,
+        events: engine.events,
         contractId: process.env.STELLAR_CONTRACT_ID || null,
         tools: Object.entries(DEMO_TOOLS).map(([id, t]) => ({
           id,
@@ -126,27 +127,39 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 201, { policy });
     }
 
+    if (req.method === "POST" && pathname === "/api/policies/renew") {
+      const body = await readJsonBody(req);
+      const policy = engine.renewPolicy(body.agent, body.newExpiryLedger, { caller: body.caller });
+      return sendJson(res, 200, { policy });
+    }
+
+    if (req.method === "POST" && pathname === "/api/policies/close") {
+      const body = await readJsonBody(req);
+      const result = engine.closePolicy(body.agent, { caller: body.caller });
+      return sendJson(res, 200, result);
+    }
+
     if (req.method === "POST" && pathname === "/api/policies/pause") {
       const body = await readJsonBody(req);
-      const policy = engine.setPaused(body.agent, body.paused);
+      const policy = engine.setPaused(body.agent, body.paused, { caller: body.caller });
       return sendJson(res, 200, { policy });
     }
 
     if (req.method === "POST" && pathname === "/api/policies/top-up") {
       const body = await readJsonBody(req);
-      const policy = engine.topUp(body.agent, body.amount);
+      const policy = engine.topUp(body.agent, body.amount, { caller: body.caller });
       return sendJson(res, 200, { policy });
     }
 
     if (req.method === "POST" && pathname === "/api/policies/cap") {
       const body = await readJsonBody(req);
-      const policy = engine.updateCap(body.agent, body.maxPerCall);
+      const policy = engine.updateCap(body.agent, body.maxPerCall, { caller: body.caller });
       return sendJson(res, 200, { policy });
     }
 
     if (req.method === "POST" && pathname === "/api/policies/withdraw") {
       const body = await readJsonBody(req);
-      const result = engine.withdrawUnused(body.agent);
+      const result = engine.withdrawUnused(body.agent, { caller: body.caller });
       return sendJson(res, 200, result);
     }
 
@@ -182,7 +195,8 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 404, { error: "Not found" });
   } catch (err) {
     if (err instanceof VaultRuleError) {
-      return sendJson(res, 402, {
+      const status = err.code === VaultError.Unauthorized ? 403 : 402;
+      return sendJson(res, status, {
         error: err.code,
         message: err.message,
       });

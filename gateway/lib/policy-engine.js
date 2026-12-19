@@ -18,6 +18,9 @@ export const VaultError = Object.freeze({
   PerCallCapExceeded: "PerCallCapExceeded",
   BudgetExceeded: "BudgetExceeded",
   NoRemainingBudget: "NoRemainingBudget",
+  ExpiryNotExtended: "ExpiryNotExtended",
+  NonZeroBalance: "NonZeroBalance",
+  Unauthorized: "Unauthorized",
 });
 
 export class VaultRuleError extends Error {
@@ -50,6 +53,7 @@ export class PolicyEngine {
     this.policies = new Map();
     this.receipts = [];
     this.receiptCounter = 0;
+    this.events = [];
   }
 
   setLedger(ledger) {
@@ -61,6 +65,22 @@ export class PolicyEngine {
     return this.currentLedger;
   }
 
+  recordEvent(type, payload) {
+    this.events.unshift({
+      type,
+      ledger: this.currentLedger,
+      timestamp: new Date().toISOString(),
+      ...payload,
+    });
+    if (this.events.length > 200) this.events.pop();
+  }
+
+  assertOwner(policy, caller) {
+    if (caller !== undefined && caller !== policy.owner) {
+      throw new VaultRuleError(VaultError.Unauthorized, `Caller ${caller} is not the policy owner`);
+    }
+  }
+
   createPolicy({
     owner,
     agent,
@@ -69,9 +89,18 @@ export class PolicyEngine {
     maxPerCall,
     expiryLedger,
     label = "",
+    ownerAuthorized = true,
+    agentAuthorized = true,
   }) {
     if (!owner || !agent) {
       throw new VaultRuleError(VaultError.InvalidAmount, "owner and agent are required");
+    }
+    // Dual authorization: mirrors owner.require_auth() + agent.require_auth()
+    if (!ownerAuthorized) {
+      throw new VaultRuleError(VaultError.Unauthorized, "Owner authorization is required");
+    }
+    if (!agentAuthorized) {
+      throw new VaultRuleError(VaultError.Unauthorized, "Agent authorization is required");
     }
     if (this.policies.has(agent)) {
       throw new VaultRuleError(VaultError.PolicyAlreadyExists, `Policy already exists for ${agent}`);
@@ -104,7 +133,60 @@ export class PolicyEngine {
       label: String(label || "").slice(0, 64),
     };
     this.policies.set(agent, policy);
+    this.recordEvent("PolicyCreated", {
+      owner,
+      agent,
+      token,
+      budget: budgetBI.toString(),
+      maxPerCall: capBI.toString(),
+      expiryLedger: expiry,
+    });
     return this.serializePolicy(policy);
+  }
+
+  renewPolicy(agent, newExpiryLedger, { caller } = {}) {
+    const policy = this.getPolicyRaw(agent);
+    this.assertOwner(policy, caller);
+
+    const newExpiry = Number(newExpiryLedger);
+    if (!Number.isInteger(newExpiry) || newExpiry <= this.currentLedger) {
+      throw new VaultRuleError(VaultError.InvalidExpiry, "newExpiryLedger must be in the future");
+    }
+    if (newExpiry <= policy.expiryLedger) {
+      throw new VaultRuleError(
+        VaultError.ExpiryNotExtended,
+        `newExpiryLedger (${newExpiry}) must be greater than current expiryLedger (${policy.expiryLedger})`
+      );
+    }
+
+    const oldExpiry = policy.expiryLedger;
+    policy.expiryLedger = newExpiry;
+    this.recordEvent("PolicyRenewed", {
+      agent,
+      oldExpiryLedger: oldExpiry,
+      newExpiryLedger: newExpiry,
+    });
+    return this.serializePolicy(policy);
+  }
+
+  closePolicy(agent, { caller } = {}) {
+    const policy = this.getPolicyRaw(agent);
+    this.assertOwner(policy, caller);
+
+    const remaining = policy.budget - policy.spent;
+    if (remaining !== 0n) {
+      throw new VaultRuleError(
+        VaultError.NonZeroBalance,
+        `Cannot close policy with remaining balance ${formatUnits(remaining)}`
+      );
+    }
+
+    this.policies.delete(agent);
+    this.recordEvent("PolicyClosed", {
+      owner: policy.owner,
+      agent,
+    });
+    return { closed: true, owner: policy.owner, agent };
   }
 
   getPolicyRaw(agent) {
@@ -128,24 +210,27 @@ export class PolicyEngine {
     return policy.budget - policy.spent;
   }
 
-  topUp(agent, amount) {
+  topUp(agent, amount, { caller } = {}) {
     const amountBI = toBigIntAmount(amount);
     if (amountBI <= 0n) {
       throw new VaultRuleError(VaultError.InvalidAmount, "Top-up amount must be positive");
     }
     const policy = this.getPolicyRaw(agent);
+    this.assertOwner(policy, caller);
     policy.budget += amountBI;
     return this.serializePolicy(policy);
   }
 
-  setPaused(agent, paused) {
+  setPaused(agent, paused, { caller } = {}) {
     const policy = this.getPolicyRaw(agent);
+    this.assertOwner(policy, caller);
     policy.paused = Boolean(paused);
     return this.serializePolicy(policy);
   }
 
-  updateCap(agent, newMaxPerCall) {
+  updateCap(agent, newMaxPerCall, { caller } = {}) {
     const policy = this.getPolicyRaw(agent);
+    this.assertOwner(policy, caller);
     const capBI = toBigIntAmount(newMaxPerCall);
     if (capBI <= 0n || capBI > policy.budget) {
       throw new VaultRuleError(VaultError.InvalidCap, "newMaxPerCall must be in (0, budget]");
@@ -205,8 +290,9 @@ export class PolicyEngine {
     };
   }
 
-  withdrawUnused(agent) {
+  withdrawUnused(agent, { caller } = {}) {
     const policy = this.getPolicyRaw(agent);
+    this.assertOwner(policy, caller);
     const remaining = policy.budget - policy.spent;
     if (remaining <= 0n) {
       throw new VaultRuleError(VaultError.NoRemainingBudget, "No unspent budget to reclaim");

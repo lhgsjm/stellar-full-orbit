@@ -23,6 +23,8 @@ pub enum VaultError {
     BudgetExceeded = 9,
     ArithmeticOverflow = 10,
     NoRemainingBudget = 11,
+    ExpiryNotExtended = 12,
+    NonZeroBalance = 13,
 }
 
 #[contracttype]
@@ -120,6 +122,24 @@ pub struct UnusedWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PolicyRenewed {
+    #[topic]
+    pub agent: Address,
+    pub old_expiry_ledger: u32,
+    pub new_expiry_ledger: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PolicyClosed {
+    #[topic]
+    pub owner: Address,
+    #[topic]
+    pub agent: Address,
+}
+
 fn load_policy(env: &Env, agent: &Address) -> Result<Policy, VaultError> {
     let key = DataKey::Policy(agent.clone());
     env.storage()
@@ -163,7 +183,9 @@ impl AgentQuotaVault {
         expiry_ledger: u32,
         label: String,
     ) -> Result<(), VaultError> {
+        // Dual authorization: prevent unauthorized front-run binding of an agent
         owner.require_auth();
+        agent.require_auth();
 
         let key = DataKey::Policy(agent.clone());
         if env.storage().persistent().has(&key) {
@@ -203,6 +225,60 @@ impl AgentQuotaVault {
             budget,
             max_per_call,
             expiry_ledger,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    pub fn renew_policy(
+        env: Env,
+        agent: Address,
+        new_expiry_ledger: u32,
+    ) -> Result<(), VaultError> {
+        let mut policy = load_policy(&env, &agent)?;
+        policy.owner.require_auth();
+
+        let current_ledger = env.ledger().sequence();
+        if new_expiry_ledger <= current_ledger {
+            return Err(VaultError::InvalidExpiry);
+        }
+        if new_expiry_ledger <= policy.expiry_ledger {
+            return Err(VaultError::ExpiryNotExtended);
+        }
+
+        let old_expiry_ledger = policy.expiry_ledger;
+        policy.expiry_ledger = new_expiry_ledger;
+        save_policy(&env, &policy);
+
+        PolicyRenewed {
+            agent,
+            old_expiry_ledger,
+            new_expiry_ledger,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    pub fn close_policy(env: Env, agent: Address) -> Result<(), VaultError> {
+        let policy = load_policy(&env, &agent)?;
+        policy.owner.require_auth();
+
+        let remaining = policy
+            .budget
+            .checked_sub(policy.spent)
+            .ok_or(VaultError::ArithmeticOverflow)?;
+        if remaining != 0 {
+            return Err(VaultError::NonZeroBalance);
+        }
+
+        let key = DataKey::Policy(agent.clone());
+        env.storage().persistent().remove(&key);
+
+        PolicyClosed {
+            owner: policy.owner,
+            agent,
         }
         .publish(&env);
 
