@@ -1,6 +1,7 @@
 const UNIT = 10_000_000;
 let currentAgent = "GAGENT_RESEARCH_BOT_DEMO";
 let currentPaused = false;
+let currentOwner = "GOWNER_SIMULATOR_DEMO_ACCOUNT";
 
 const el = (id) => document.getElementById(id);
 
@@ -22,10 +23,18 @@ function showCallOutput(message, isError = false) {
 function render(state) {
   el("ledgerPill").textContent = `Ledger: ${state.currentLedger.toLocaleString()}`;
   const policy = state.policies.find((p) => p.agent === currentAgent) || state.policies[0];
-  if (!policy) return;
+  document.querySelectorAll(".controls button").forEach(btn => { btn.disabled = !policy; });
+  if (!policy) {
+    el("policyStatusPill").textContent = "CLOSED";
+    el("policyBody").textContent = "No open policy. Restart the server to reset the demo.";
+    el("budgetBar").style.width = "0%";
+    el("toolsList").replaceChildren();
+    return;
+  }
 
   currentAgent = policy.agent;
   currentPaused = policy.paused;
+  currentOwner = policy.owner;
 
   const statusPill = el("policyStatusPill");
   if (policy.expired) {
@@ -44,7 +53,7 @@ function render(state) {
   el("policyBody").innerHTML = `
     <div class="metric">
       <div class="metric-label">Remaining Budget</div>
-      <div class="metric-value">${policy.remainingDisplay} <small>${policy.token}</small></div>
+      <div class="metric-value">${policy.remainingDisplay} <small id="policyToken"></small></div>
     </div>
     <div class="metric">
       <div class="metric-label">Total Spent / Budget</div>
@@ -60,6 +69,7 @@ function render(state) {
     </div>
   `;
 
+  el("policyToken").textContent = policy.token;
   const budgetNum = Number(policy.budget);
   const spentNum = Number(policy.spent);
   const pct = budgetNum > 0 ? Math.min(100, (spentNum / budgetNum) * 100) : 0;
@@ -121,10 +131,13 @@ async function checkTestnet() {
 }
 
 async function runTool(toolId) {
-  const { ok, status, data } = await api(`/api/demo/${toolId}`, {
+  const request = {
+    headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
     method: "POST",
     body: JSON.stringify({ agent: currentAgent }),
-  });
+  };
+  const send = () => api(`/api/demo/${toolId}`, request);
+  const { ok, status, data } = await send().catch(send);
   if (ok) {
     showCallOutput(
       `Receipt #${data.receipt.id} · Charged ${data.receipt.amountDisplay} · Output: ${data.toolOutput}`,
@@ -139,25 +152,27 @@ async function runTool(toolId) {
 el("btnPause").addEventListener("click", async () => {
   const { ok, data } = await api("/api/policies/pause", {
     method: "POST",
-    body: JSON.stringify({ agent: currentAgent, paused: !currentPaused }),
+    body: JSON.stringify({ agent: currentAgent, paused: !currentPaused, caller: currentOwner }),
   });
   if (ok) showCallOutput(`Policy ${data.policy.paused ? "paused" : "resumed"}.`, false);
+  else showCallOutput(data.message || data.error, true);
   await refresh();
 });
 
 el("btnTopUp").addEventListener("click", async () => {
   const { ok, data } = await api("/api/policies/top-up", {
     method: "POST",
-    body: JSON.stringify({ agent: currentAgent, amount: String(2 * UNIT) }),
+    body: JSON.stringify({ agent: currentAgent, amount: String(2 * UNIT), caller: currentOwner }),
   });
   if (ok) showCallOutput(`Topped up +2.00. New budget: ${data.policy.budgetDisplay}.`, false);
+  else showCallOutput(data.message || data.error, true);
   await refresh();
 });
 
 el("btnRaiseCap").addEventListener("click", async () => {
   const { ok, data } = await api("/api/policies/cap", {
     method: "POST",
-    body: JSON.stringify({ agent: currentAgent, maxPerCall: String(Math.round(1.5 * UNIT)) }),
+    body: JSON.stringify({ agent: currentAgent, maxPerCall: String(Math.round(1.5 * UNIT)), caller: currentOwner }),
   });
   if (ok) showCallOutput(`Per-call cap updated to ${data.policy.maxPerCallDisplay}.`, false);
   else showCallOutput(data.message || data.error, true);
@@ -170,13 +185,14 @@ el("btnAdvanceLedger").addEventListener("click", async () => {
     body: JSON.stringify({ delta: 1000 }),
   });
   if (ok) showCallOutput(`Simulated ledger advanced to ${data.currentLedger.toLocaleString()}.`, false);
+  else showCallOutput(data.message || data.error, true);
   await refresh();
 });
 
 el("btnWithdraw").addEventListener("click", async () => {
   const { ok, data } = await api("/api/policies/withdraw", {
     method: "POST",
-    body: JSON.stringify({ agent: currentAgent }),
+    body: JSON.stringify({ agent: currentAgent, caller: currentOwner }),
   });
   if (ok) showCallOutput(`Reclaimed ${data.reclaimedDisplay} unspent funds. Policy paused.`, false);
   else showCallOutput(data.message || data.error, true);

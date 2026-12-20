@@ -36,6 +36,9 @@ export async function getTestnetStatus({
 
     const json = await res.json();
     const result = json.result || {};
+    if (json.error || !Number.isInteger(result.sequence) || result.sequence <= 0) {
+      throw new Error("RPC returned no valid ledger");
+    }
     return {
       connected: true,
       rpcUrl,

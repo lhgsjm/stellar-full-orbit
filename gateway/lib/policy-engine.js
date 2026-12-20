@@ -1,7 +1,7 @@
 /**
  * Deterministic JavaScript mirror of contracts/agent-quota-vault/src/lib.rs.
  * Uses BigInt for Stellar 7-decimal (stroop) arithmetic so judges can run and
- * test the exact policy rules locally without installing Rust/Cargo.
+ * exercise spending rules locally without installing Rust/Cargo.
  */
 
 export const DECIMALS = 7;
@@ -12,6 +12,7 @@ export const VaultError = Object.freeze({
   PolicyNotFound: "PolicyNotFound",
   PolicyPaused: "PolicyPaused",
   PolicyExpired: "PolicyExpired",
+  ArithmeticOverflow: "ArithmeticOverflow",
   InvalidAmount: "InvalidAmount",
   InvalidCap: "InvalidCap",
   InvalidExpiry: "InvalidExpiry",
@@ -31,25 +32,45 @@ export class VaultRuleError extends Error {
   }
 }
 
-export function toBigIntAmount(value) {
-  if (typeof value === "bigint") return value;
-  if (typeof value === "number" && Number.isInteger(value)) return BigInt(value);
-  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
-    return BigInt(value.trim());
+const MAX_AMOUNT = (1n << 127n) - 1n;
+
+function checkedAmount(n) {
+  if (n > MAX_AMOUNT || n < -MAX_AMOUNT - 1n) {
+    throw new VaultRuleError(VaultError.ArithmeticOverflow);
   }
-  throw new VaultRuleError(VaultError.InvalidAmount, "Amount must be an integer stroop value");
+  return n;
+}
+
+export function toBigIntAmount(value) {
+  if (typeof value === "bigint" || Number.isSafeInteger(value) ||
+      (typeof value === "string" && /^-?\d+$/.test(value.trim()))) {
+    return checkedAmount(BigInt(value));
+  }
+  throw new VaultRuleError(VaultError.InvalidAmount, "Use integer stroops, quoted for large values");
+}
+
+function ledgerNumber(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    throw new VaultRuleError(VaultError.InvalidExpiry, "Expected an unsigned 32-bit ledger number");
+  }
+  return value;
+}
+
+function identifier(value) {
+  if (typeof value !== "string" || !value.trim()) throw new TypeError("Expected a non-empty identifier");
 }
 
 export function formatUnits(stroops) {
-  const n = BigInt(stroops);
+  const signed = toBigIntAmount(stroops);
+  const n = signed < 0n ? -signed : signed;
   const whole = n / UNIT;
   const frac = (n % UNIT).toString().padStart(DECIMALS, "0").replace(/0+$/, "");
-  return frac ? `${whole}.${frac}` : `${whole}`;
+  return (signed < 0n ? "-" : "") + (frac ? `${whole}.${frac}` : `${whole}`);
 }
 
 export class PolicyEngine {
   constructor({ currentLedger = 1_000_000 } = {}) {
-    this.currentLedger = Number(currentLedger);
+    this.currentLedger = ledgerNumber(currentLedger);
     this.policies = new Map();
     this.receipts = [];
     this.receiptCounter = 0;
@@ -57,11 +78,12 @@ export class PolicyEngine {
   }
 
   setLedger(ledger) {
-    this.currentLedger = Number(ledger);
+    if (ledgerNumber(ledger) < this.currentLedger) throw new RangeError("Cannot rewind ledger");
+    this.currentLedger = ledger;
   }
 
   advanceLedger(delta = 1) {
-    this.currentLedger += Number(delta);
+    this.setLedger(this.currentLedger + ledgerNumber(delta));
     return this.currentLedger;
   }
 
@@ -76,7 +98,7 @@ export class PolicyEngine {
   }
 
   assertOwner(policy, caller) {
-    if (caller !== undefined && caller !== policy.owner) {
+    if (caller !== policy.owner) {
       throw new VaultRuleError(VaultError.Unauthorized, `Caller ${caller} is not the policy owner`);
     }
   }
@@ -92,14 +114,13 @@ export class PolicyEngine {
     ownerAuthorized = true,
     agentAuthorized = true,
   }) {
-    if (!owner || !agent) {
-      throw new VaultRuleError(VaultError.InvalidAmount, "owner and agent are required");
-    }
+    [owner, agent, token].forEach(identifier);
+    if (typeof label !== "string") throw new TypeError("Expected string label");
     // Dual authorization: mirrors owner.require_auth() + agent.require_auth()
-    if (!ownerAuthorized) {
+    if (ownerAuthorized !== true) {
       throw new VaultRuleError(VaultError.Unauthorized, "Owner authorization is required");
     }
-    if (!agentAuthorized) {
+    if (agentAuthorized !== true) {
       throw new VaultRuleError(VaultError.Unauthorized, "Agent authorization is required");
     }
     if (this.policies.has(agent)) {
@@ -108,7 +129,7 @@ export class PolicyEngine {
 
     const budgetBI = toBigIntAmount(budget);
     const capBI = toBigIntAmount(maxPerCall);
-    const expiry = Number(expiryLedger);
+    const expiry = ledgerNumber(expiryLedger);
 
     if (budgetBI <= 0n) {
       throw new VaultRuleError(VaultError.InvalidAmount, "Budget must be positive");
@@ -116,7 +137,7 @@ export class PolicyEngine {
     if (capBI <= 0n || capBI > budgetBI) {
       throw new VaultRuleError(VaultError.InvalidCap, "maxPerCall must be in (0, budget]");
     }
-    if (!Number.isInteger(expiry) || expiry <= this.currentLedger) {
+    if (expiry <= this.currentLedger) {
       throw new VaultRuleError(VaultError.InvalidExpiry, "expiryLedger must be in the future");
     }
 
@@ -148,8 +169,8 @@ export class PolicyEngine {
     const policy = this.getPolicyRaw(agent);
     this.assertOwner(policy, caller);
 
-    const newExpiry = Number(newExpiryLedger);
-    if (!Number.isInteger(newExpiry) || newExpiry <= this.currentLedger) {
+    const newExpiry = ledgerNumber(newExpiryLedger);
+    if (newExpiry <= this.currentLedger) {
       throw new VaultRuleError(VaultError.InvalidExpiry, "newExpiryLedger must be in the future");
     }
     if (newExpiry <= policy.expiryLedger) {
@@ -217,14 +238,15 @@ export class PolicyEngine {
     }
     const policy = this.getPolicyRaw(agent);
     this.assertOwner(policy, caller);
-    policy.budget += amountBI;
+    policy.budget = checkedAmount(policy.budget + amountBI);
     return this.serializePolicy(policy);
   }
 
   setPaused(agent, paused, { caller } = {}) {
     const policy = this.getPolicyRaw(agent);
     this.assertOwner(policy, caller);
-    policy.paused = Boolean(paused);
+    if (typeof paused !== "boolean") throw new TypeError("Expected boolean paused");
+    policy.paused = paused;
     return this.serializePolicy(policy);
   }
 
@@ -240,6 +262,8 @@ export class PolicyEngine {
   }
 
   spend({ agent, provider, amount, memo = "" }) {
+    identifier(provider);
+    if (typeof memo !== "string") throw new TypeError("Expected string memo");
     const amountBI = toBigIntAmount(amount);
     if (amountBI <= 0n) {
       throw new VaultRuleError(VaultError.InvalidAmount, "Spend amount must be positive");
@@ -258,7 +282,7 @@ export class PolicyEngine {
         `Requested ${formatUnits(amountBI)} exceeds per-call cap ${formatUnits(policy.maxPerCall)}`
       );
     }
-    if (policy.spent + amountBI > policy.budget) {
+    if (checkedAmount(policy.spent + amountBI) > policy.budget) {
       throw new VaultRuleError(
         VaultError.BudgetExceeded,
         `Requested ${formatUnits(amountBI)} exceeds remaining budget ${formatUnits(policy.budget - policy.spent)}`

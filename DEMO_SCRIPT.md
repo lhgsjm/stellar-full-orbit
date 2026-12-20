@@ -1,33 +1,17 @@
-# AgentMeter — Demo Video Script (2:30)
+# AgentMeter · 2 minute 30 second recording
 
-**Target**: Stellar Hacks: Full Orbit (DoraHacks) submission video (recorded after review & testnet deployment).
+Before recording, run the gateway tests and keep the summary visible in another terminal. Start a fresh gateway, open the dashboard and check that the receipt log is empty. Keep the Rust source open at create_policy and spend. Hide personal information and wallet configuration.
 
-## 0:00 – 0:25 | The Problem
-- **Visual**: Show repo README + architecture slide (`Owner → AgentQuotaVault (Soroban) → AI Agent → Paid API Provider`).
-- **Narration**:
-  > "AI agents are starting to pay for APIs, data, and compute on their own. But giving an autonomous agent your main wallet key is dangerous — one prompt injection or retry loop can drain everything. AgentMeter solves this on Stellar Soroban with pre-funded, cap-enforced, revocable micropayment vaults."
+| Time | Screen and action | Suggested narration |
+| --- | --- | --- |
+| 0:00–0:15 | Frame the budget and cap together | “A research bot can get stuck retrying a paid API. I want it to spend at most five units in total and one per request, without giving it my wallet key.” |
+| 0:15–0:40 | Show both require_auth calls, then the spend guards | “The owner and agent agree to open one policy. The owner deposits tokens. Each payment needs the agent’s authorization and must pass pause, expiry, cap and balance checks.” |
+| 0:40–1:00 | Return to the local simulator. Click Summarize once. Hold on receipt #1 | “This dashboard simulates the rules locally. A summary costs fifteen hundredths. We have 4.85 left. The receipt shows the provider, amount and simulated ledger.” |
+| 1:00–1:20 | Click Deep Security Audit. Zoom to HTTP 402 and the unchanged log | “The audit costs 1.20. We can afford it, but it exceeds the cap. The gateway refuses the call and the receipt count stays at one.” |
+| 1:20–1:45 | Pause, try Market Research, then reclaim | “Even a cheaper call now fails. The owner reclaims 4.85. The policy stays paused with zero available.” |
+| 1:45–2:10 | Choose one evidence track below | Leave the evidence readable for at least five seconds. |
+| 2:10–2:30 | Show actual test summary, then README quickstart | “The tests cover the last allowed ledger, one-stroop precision and concurrent calls. Try the same demo with npm test and npm start in gateway.” |
 
-## 0:25 – 0:55 | Smart Contract Walkthrough
-- **Visual**: Scroll through `contracts/agent-quota-vault/src/lib.rs` highlighting `create_policy`, `spend`, `set_paused`, and `withdraw_unused`.
-- **Narration**:
-  > "The core contract, `AgentQuotaVault`, runs on `soroban-sdk 29.0.1`. Owners lock a bounded token budget for an agent address with a strict per-call cap and an expiration ledger. Every `spend` call verifies auth, checks pause and expiry, enforces both per-call and total budget caps with checked arithmetic, transfers tokens to the provider, and logs an immutable receipt event."
+**Local evidence track** — Show the HTTP concurrency test and its result. “Twenty requests compete for four payments. Four succeed and sixteen hit the budget limit. The RPC badge only checks connectivity. Deployment is still pending.”
 
-## 0:55 – 1:35 | Live Metered Gateway Demo
-- **Visual**: Open `http://localhost:3000` (AgentMeter dashboard).
-  1. Point to **Research Agent** policy (5.00 budget, 1.00 cap) and live **Testnet RPC** status pill.
-  2. Click **Summarize Document (0.15)** → show Receipt #1 logged and remaining budget drop to `4.85`.
-  3. Click **Deep Security Audit (1.20)** → show **HTTP 402 `PerCallCapExceeded`** blocking the over-cap call.
-  4. Click **Pause Policy**, retry a call → show **HTTP 402 `PolicyPaused`**.
-  5. Click **Reclaim Unused** → show unspent budget returned to owner.
-- **Narration**:
-  > "Here is the zero-dependency demo gateway enforcing the exact same policy rules. Normal calls settle immediately with receipts. When an agent requests more than its per-call cap, it gets blocked with HTTP 402 `PerCallCapExceeded`. And if anything looks wrong, the owner can pause or reclaim all unused funds in a single click."
-
-## 1:35 – 2:05 | On-Chain Testnet Proof
-- **Visual**: Show Stellar Testnet Explorer page for the deployed `CONTRACT_ID` and sample `spend` transaction hash (filled in after deployment).
-- **Narration**:
-  > "Here is the live `AgentQuotaVault` contract deployed on Stellar Testnet, along with a verifiable transaction showing a metered agent spend."
-
-## 2:05 – 2:30 | Tests & Closing
-- **Visual**: Run `npm test` (and `cargo test` once executed locally/in CI) showing passing tests, then return to the GitHub repository link.
-- **Narration**:
-  > "Everything is open-source under MIT with unit tests for both the Soroban contract and the gateway mirror, plus a one-command local demo for judges. That's AgentMeter — safer autonomous payments on Stellar."
+**Verified Testnet track** — Only after independent verification, show the public explorer network label, contract ID, successful spend hash and matching receipt event. Describe the actual amount and provider. Keep the local dashboard and this separate transaction clearly distinguished.

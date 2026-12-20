@@ -1,43 +1,69 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
+umask 077
 
-# Safe testnet deployment helper for AgentQuotaVault.
-# Requires a user-managed stellar-cli identity; this script NEVER generates,
-# reads, or writes secret keys, seed phrases, or wallet files.
+fail() { printf 'Error: %s\n' "$1" >&2; exit 1; }
+usage() {
+  cat <<'HELP'
+Usage: ./scripts/deploy-testnet.sh [--help | --dry-run | --check | --deploy]
+  --dry-run  Print the offline plan (default). No CLI, wallet or writes.
+  --check    Check CLI, existing STELLAR_IDENTITY alias and Testnet RPC.
+  --deploy   Check, build and submit to Testnet. May consume test tokens.
+Only Testnet is supported. Supply an alias only, never signing material.
+Existing .agentmeter-testnet/contract-id is reused. Reconcile incomplete
+attempts on Testnet before manually archiving the deployment directory.
+HELP
+}
+(( $# <= 1 )) || fail "Expected one option. See --help."
+mode=${1:---dry-run}
+case "$mode" in
+  -h|--help) usage; exit 0 ;;
+  --dry-run|--check|--deploy) ;;
+  *) fail "Unknown option. See --help." ;;
+esac
+cd -- "$(dirname -- "$0")/.."
+rpc=https://soroban-testnet.stellar.org
+passphrase='Test SDF Network ; September 2015'
+[[ ${STELLAR_NETWORK:-testnet} == testnet ]] || fail "Only STELLAR_NETWORK=testnet is allowed."
+[[ ${STELLAR_RPC_URL:-$rpc} == "$rpc" && ${STELLAR_NETWORK_PASSPHRASE:-$passphrase} == "$passphrase" ]] ||
+  fail "Remove conflicting network overrides. Only Stellar Testnet is allowed."
+unset STELLAR_NETWORK STELLAR_RPC_URL STELLAR_NETWORK_PASSPHRASE
+network=(--rpc-url "$rpc" --network-passphrase "$passphrase")
+state=.agentmeter-testnet
+valid_id() { [[ $1 =~ ^C[A-Z2-7]{55}$ ]]; }
 
-STELLAR_NETWORK="${STELLAR_NETWORK:-testnet}"
-STELLAR_IDENTITY="${STELLAR_IDENTITY:-}"
-WASM_PATH="target/wasm32v1-none/release/agent_quota_vault.wasm"
-
-if [[ -z "${STELLAR_IDENTITY}" ]]; then
-  echo "Error: STELLAR_IDENTITY is required."
-  echo "Example: STELLAR_IDENTITY=my-testnet-alias ./scripts/deploy-testnet.sh"
-  exit 1
+if [[ $mode == --dry-run ]]; then
+  printf '%s\n' "Dry run only. Target Testnet ($rpc)." \
+    "Plan: reuse recorded ID or check identity and network, build agent_quota_vault.wasm, deploy once, record contract-id."
+  exit 0
+fi
+if [[ $mode == --deploy && -e $state ]]; then
+  [[ -f $state/contract-id ]] || fail "Incomplete or concurrent deploy. Check Testnet before retrying."
+  id=$(cat "$state/contract-id")
+  valid_id "$id" || fail "Invalid saved ID. Reconcile with Testnet before retrying."
+  printf 'Reusing local Testnet record (unverified): %s\n' "$id"
+  exit 0
 fi
 
-echo "==> Building Soroban contract..."
-stellar contract build
+command -v stellar >/dev/null || fail "stellar CLI missing from PATH."
+identity=${STELLAR_IDENTITY:-}
+[[ $identity =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$ ]] ||
+  fail "Set STELLAR_IDENTITY to an existing short CLI alias (letters, digits, _ or -)."
+stellar keys public-key "$identity" >/dev/null 2>&1 || fail "Cannot resolve CLI identity alias."
+stellar network health "${network[@]}" >/dev/null 2>&1 || fail "Testnet RPC health check failed. Check connectivity and CLI version."
+echo "Testnet preflight passed."
+[[ $mode == --deploy ]] || exit 0
 
-if [[ ! -f "${WASM_PATH}" ]]; then
-  WASM_PATH="target/wasm32-unknown-unknown/release/agent_quota_vault.wasm"
-fi
-
-if [[ ! -f "${WASM_PATH}" ]]; then
-  echo "Error: Compiled WASM not found."
-  exit 1
-fi
-
-echo "==> Deploying ${WASM_PATH} to ${STELLAR_NETWORK} using identity '${STELLAR_IDENTITY}'..."
-CONTRACT_ID=$(stellar contract deploy \
-  --wasm "${WASM_PATH}" \
-  --source-account "${STELLAR_IDENTITY}" \
-  --network "${STELLAR_NETWORK}")
-
-echo ""
-echo "Deployed AgentQuotaVault!"
-echo "  Network:     ${STELLAR_NETWORK}"
-echo "  Contract ID: ${CONTRACT_ID}"
-echo ""
-echo "Next steps:"
-echo "  1. Record CONTRACT_ID in README.md and export STELLAR_CONTRACT_ID=${CONTRACT_ID}"
-echo "  2. Run a testnet smoke invocation (create_policy / spend) and record the tx hash."
+command -v cargo >/dev/null || fail "cargo missing from PATH."
+stellar contract build || fail "Contract build failed. Check Rust and WASM target."
+wasm=target/wasm32v1-none/release/agent_quota_vault.wasm
+[[ -s $wasm ]] || fail "Missing or empty $wasm. Check build target."
+# Atomic reservation survives interruptions and ambiguous CLI failures.
+mkdir "$state" || fail "Cannot reserve deployment directory. Check concurrent runs and permissions."
+id=$(stellar contract deploy --wasm "$wasm" --source-account "$identity" "${network[@]}") ||
+  fail "Deployment outcome uncertain. Check Testnet before retrying."
+valid_id "$id" || fail "Expected one contract ID on stdout. Check Testnet before retrying."
+printf '%s\n' "$id" > "$state/id.tmp"
+mv "$state/id.tmp" "$state/contract-id"
+printf 'Testnet contract ID: %s\n' "$id"

@@ -1,3 +1,4 @@
+import { createPayments } from "./lib/payments.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,18 +9,6 @@ import { getTestnetStatus } from "./lib/stellar-rpc.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT || 3000);
-
-const engine = new PolicyEngine({ currentLedger: 1_000_000 });
-
-engine.createPolicy({
-  owner: "GOWNER_SIMULATOR_DEMO_ACCOUNT",
-  agent: "GAGENT_RESEARCH_BOT_DEMO",
-  token: "USDC-TESTNET",
-  budget: 5n * UNIT,
-  maxPerCall: 1n * UNIT,
-  expiryLedger: 1_050_000,
-  label: "Research Agent (Demo)",
-});
 
 const DEMO_TOOLS = {
   summarize: {
@@ -32,13 +21,13 @@ const DEMO_TOOLS = {
     name: "Market Research Call",
     provider: "GPROVIDER_RESEARCH",
     cost: 4_000_000n,
-    output: "Verified 3 comparable endpoints; median micropayment latency on Stellar testnet is ~5 seconds (1 ledger).",
+    output: "Sample research result: three providers offer summaries.",
   },
   "deep-audit": {
     name: "Deep Security Audit (Over Cap)",
     provider: "GPROVIDER_AUDITOR",
     cost: 12_000_000n,
-    output: "Full contract audit completed.",
+    output: "Sample audit output for the simulator.",
   },
 };
 
@@ -50,36 +39,38 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    let raw = "";
-    req.on("data", (chunk) => {
-      raw += chunk;
-      if (raw.length > 64_000) {
-        req.destroy();
-        reject(new Error("Payload too large"));
-      }
-    });
-    req.on("end", () => {
-      if (!raw) return resolve({});
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(new Error("Invalid JSON"));
-      }
-    });
-    req.on("error", reject);
-  });
+async function readJsonBody(req, capture) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 64_000) {
+      req.resume();
+      throw new RangeError("Payload too large");
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks);
+  capture?.(raw);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(raw));
+  } catch {
+    throw new SyntaxError("Invalid JSON");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new TypeError("Expected JSON object");
+  if ("agent" in body && (typeof body.agent !== "string" || !body.agent.trim())) {
+    throw new TypeError("Expected agent identifier");
+  }
+  return body;
 }
 
 function serveStatic(res, filePath) {
-  const safePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, "");
-  const fullPath = path.join(PUBLIC_DIR, safePath);
-  if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath)) {
+  if (!["index.html", "style.css", "app.js"].includes(filePath)) {
     res.writeHead(404);
-    res.end("Not found");
-    return;
+    return res.end("Not found");
   }
+  const fullPath = path.join(PUBLIC_DIR, filePath);
   const ext = path.extname(fullPath);
   const mime =
     ext === ".html" ? "text/html; charset=utf-8" :
@@ -87,14 +78,29 @@ function serveStatic(res, filePath) {
     ext === ".js" ? "application/javascript; charset=utf-8" :
     "application/octet-stream";
   res.writeHead(200, { "Content-Type": mime });
-  fs.createReadStream(fullPath).pipe(res);
+  fs.createReadStream(fullPath).on("error", () => res.destroy()).pipe(res);
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
-  const pathname = url.pathname;
+export function createGateway({ signed = false } = {}) {
+  const { pay, sign } = createPayments(signed);
+  const engine = new PolicyEngine({ currentLedger: 1_000_000 });
+  engine.createPolicy({
+    owner: "GOWNER_SIMULATOR_DEMO_ACCOUNT",
+    agent: "GAGENT_RESEARCH_BOT_DEMO",
+    token: "USDC-TESTNET",
+    budget: 5n * UNIT,
+    maxPerCall: 1n * UNIT,
+    expiryLedger: 1_050_000,
+    label: "Research Agent (Demo)",
+  });
+  return { sign, server: http.createServer(handler.bind(null, engine, pay)) };
 
+}
+
+async function handler(engine, pay, req, res) {
+  let pathname;
   try {
+    pathname = new URL(req.url, "http://localhost").pathname;
     if (req.method === "GET" && pathname === "/api/health") {
       return sendJson(res, 200, { ok: true, mode: "local-simulator", ledger: engine.currentLedger });
     }
@@ -165,27 +171,27 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && pathname === "/api/ledger/advance") {
       const body = await readJsonBody(req);
-      const ledger = engine.advanceLedger(body.delta ?? 100);
+      const ledger = engine.advanceLedger(body.delta === undefined ? 100 : body.delta);
       return sendJson(res, 200, { currentLedger: ledger });
     }
 
     if (req.method === "POST" && pathname.startsWith("/api/demo/")) {
       const toolId = pathname.replace("/api/demo/", "");
-      const tool = DEMO_TOOLS[toolId];
+      const tool = Object.hasOwn(DEMO_TOOLS, toolId) && DEMO_TOOLS[toolId];
       if (!tool) return sendJson(res, 404, { error: "Unknown demo tool" });
 
-      const body = await readJsonBody(req);
-      const agent = body.agent || "GAGENT_RESEARCH_BOT_DEMO";
-      const result = engine.spend({
-        agent,
-        provider: tool.provider,
-        amount: tool.cost,
-        memo: `demo:${toolId}`,
-      });
-      return sendJson(res, 200, {
-        ...result,
+      let raw;
+      const body = await readJsonBody(req, bytes => { raw = bytes; });
+      const [status, result] = pay(req, raw, () => ({
+        ...engine.spend({
+          agent: body.agent || "GAGENT_RESEARCH_BOT_DEMO",
+          provider: tool.provider,
+          amount: tool.cost,
+          memo: `demo:${toolId}`,
+        }),
         toolOutput: tool.output,
-      });
+      }));
+      return sendJson(res, status, result);
     }
 
     if (req.method === "GET") {
@@ -195,17 +201,26 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 404, { error: "Not found" });
   } catch (err) {
     if (err instanceof VaultRuleError) {
-      const status = err.code === VaultError.Unauthorized ? 403 : 402;
+      const status = err.code === VaultError.Unauthorized ? 403
+        : err.code === VaultError.PolicyNotFound ? 404
+        : pathname.startsWith("/api/demo/") ? 402 : 400;
       return sendJson(res, status, {
         error: err.code,
         message: err.message,
       });
     }
+    if (err instanceof RangeError && err.message === "Payload too large") {
+      res.setHeader("Connection", "close");
+      return sendJson(res, 413, { error: "PayloadTooLarge", message: err.message });
+    }
     return sendJson(res, 400, { error: "BadRequest", message: err.message });
   }
-});
+}
 
-server.listen(PORT, () => {
-  console.log(`AgentMeter demo gateway running at http://localhost:${PORT}`);
-  console.log(`Mode: local deterministic mirror of AgentQuotaVault (no secret keys loaded)`);
-});
+export const { server } = createGateway();
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  server.listen(PORT, "127.0.0.1", () => {
+    console.log(`AgentMeter local simulator running at http://127.0.0.1:${server.address().port}`);
+  });
+}

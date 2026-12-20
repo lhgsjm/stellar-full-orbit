@@ -78,13 +78,13 @@ describe("PolicyEngine (Soroban AgentQuotaVault mirror)", () => {
 
   it("supports pause and resume circuit breaker", () => {
     const engine = createSeededEngine();
-    engine.setPaused("GAGENT_DEMO", true);
+    engine.setPaused("GAGENT_DEMO", true, {caller:"GOWNER_DEMO"});
     assert.throws(
       () => engine.spend({ agent: "GAGENT_DEMO", provider: "GP", amount: 1_000_000n, memo: "x" }),
       (err) => err instanceof VaultRuleError && err.code === VaultError.PolicyPaused
     );
 
-    engine.setPaused("GAGENT_DEMO", false);
+    engine.setPaused("GAGENT_DEMO", false, {caller:"GOWNER_DEMO"});
     const { receipt } = engine.spend({
       agent: "GAGENT_DEMO",
       provider: "GP",
@@ -105,11 +105,11 @@ describe("PolicyEngine (Soroban AgentQuotaVault mirror)", () => {
 
   it("supports top-up, cap update, and reclaiming unused funds", () => {
     const engine = createSeededEngine();
-    engine.topUp("GAGENT_DEMO", 2n * UNIT);
-    engine.updateCap("GAGENT_DEMO", 2n * UNIT);
+    engine.topUp("GAGENT_DEMO", 2n * UNIT, {caller:"GOWNER_DEMO"});
+    engine.updateCap("GAGENT_DEMO", 2n * UNIT, {caller:"GOWNER_DEMO"});
     engine.spend({ agent: "GAGENT_DEMO", provider: "GP", amount: 2n * UNIT, memo: "batch" });
 
-    const out = engine.withdrawUnused("GAGENT_DEMO");
+    const out = engine.withdrawUnused("GAGENT_DEMO", {caller:"GOWNER_DEMO"});
     assert.equal(out.reclaimedDisplay, "5");
     assert.equal(out.policy.remainingDisplay, "0");
     assert.equal(out.policy.paused, true);

@@ -8,9 +8,9 @@ Machine-readable guide for judges and AI developer tools cloning **AgentMeter**.
 cd gateway && npm test && npm start
 ```
 
-- Default URL: `http://localhost:3000`
-- Health endpoint: `GET http://localhost:3000/api/health`
-- Testnet RPC status (read-only): `GET http://localhost:3000/api/testnet/status`
+- Default URL: `http://127.0.0.1:3000`
+- Health endpoint: `GET http://127.0.0.1:3000/api/health`
+- Testnet RPC status (read-only): `GET http://127.0.0.1:3000/api/testnet/status`
 - Environment variables (optional, **no secrets required**):
   - `PORT` (default `3000`)
   - `STELLAR_RPC_URL` (default `https://soroban-testnet.stellar.org`)
@@ -28,5 +28,7 @@ stellar contract build
 Never commit or hardcode secret keys. Use a local `stellar-cli` identity alias:
 
 ```bash
-STELLAR_IDENTITY=<alias> ./scripts/deploy-testnet.sh
+./scripts/deploy-testnet.sh --dry-run
+STELLAR_IDENTITY=my-testnet-alias ./scripts/deploy-testnet.sh --check
 ```
+See README.md for the separate, explicit deployment step and retry safeguards.

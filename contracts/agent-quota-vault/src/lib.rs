@@ -149,6 +149,10 @@ fn load_policy(env: &Env, agent: &Address) -> Result<Policy, VaultError> {
 }
 
 fn save_policy(env: &Env, policy: &Policy) {
+    // Keep the instance (including the receipt counter) and code live too.
+    env.storage()
+        .instance()
+        .extend_ttl(PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
     let key = DataKey::Policy(policy.agent.clone());
     env.storage().persistent().set(&key, policy);
     env.storage().persistent().extend_ttl(
@@ -351,16 +355,16 @@ impl AgentQuotaVault {
             .budget
             .checked_sub(new_spent)
             .ok_or(VaultError::ArithmeticOverflow)?;
+        policy.call_count = policy
+            .call_count
+            .checked_add(1)
+            .ok_or(VaultError::ArithmeticOverflow)?;
         let receipt_id = next_receipt_id(&env)?;
 
         let token_client = token::Client::new(&env, &policy.token);
         token_client.transfer(&env.current_contract_address(), &provider, &amount);
 
         policy.spent = new_spent;
-        policy.call_count = policy
-            .call_count
-            .checked_add(1)
-            .ok_or(VaultError::ArithmeticOverflow)?;
         save_policy(&env, &policy);
 
         let receipt = Receipt {
