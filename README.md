@@ -2,7 +2,17 @@
 
 Give a research bot five units to buy API calls, cap each payment at one, and recover what it leaves behind. AgentMeter pairs a Soroban escrow contract with a local simulator for [Stellar Hacks Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit).
 
-**Current evidence** — The local gateway runs without a wallet. Rust tests, WASM build and Testnet deployment await verification. No contract ID or transaction hash has been recorded. See [acceptance notes](docs/ACCEPTANCE.md).
+
+
+## Testnet evidence
+
+Deployed and exercised on Stellar testnet.
+
+- Contract: `CDJNCRQACDS53VF5YRGGIRXVTN2RYHMJBJCOJM6YKPHFM2ZH772QM25J`
+- Deploy TX: `bd1e309e8220972625c7d70a775d29ffca88e98f7d4196751ea94b7183664a49`
+- `create_policy` TX: `fca50afbcde2112a79b4a0269473413b4034f0fbeb3689152be0cb6d5db6cb45`
+- `spend` TX: `12b9d83d9151787c05b3337a88020802ecf22d3ff217b48779642bc95d0fb545`
+- Demo video: https://youtu.be/zhvOEMBdUJA 
 
 ## Run the demo
 
@@ -97,7 +107,7 @@ This mapping follows the [published competition summary](https://competehub.dev/
 
 | Criterion | What to inspect |
 | --- | --- |
-| Working product | Run the dashboard flow and inspect HTTP receipts and denials. Testnet proof remains pending |
+| Working product | Run the dashboard flow and inspect HTTP receipts and denials. Testnet proof is recorded in this README |
 | Innovation | Dual consent binds the agent to a revocable escrow with a per-call ceiling and renewable ledger deadline |
 | Market fit | A team buying research APIs can bound the cost of a looping bot and reclaim unused credit. Customer demand remains a hypothesis |
 | Code quality | Compare [contract tests](contracts/agent-quota-vault/src/test.rs), [gateway regressions](gateway/test) and [offline deployment checks](scripts/test-deploy.sh) |
